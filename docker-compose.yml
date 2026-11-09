@@ -1,68 +1,95 @@
+# ==========================================
+# 项目说明：Telegram 消息转发飞书服务（后端+前端+Redis+代理中转，端口 8010/8090）
+# 维护日期：2026-11
+# ==========================================
 services:
-  # ---- 后端 API + Telethon 监听 ----
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        http_proxy: http://proxy-relay:1080
+        https_proxy: http://proxy-relay:1080
+        no_proxy: localhost,127.0.0.1,redis,proxy-relay
+        GOPROXY: https://goproxy.cn,direct
+        GOTOOLCHAIN: auto
     restart: always
     ports:
-      - "8010:8000"
+    - 8010:8000
     environment:
-      - DEBUG=false
-      - DB_URL=sqlite+aiosqlite:////data/tg_feishu.db
-      - REDIS_URL=redis://redis:6379/0
-      - PROXY_URL=${PROXY_URL:-}
-      - TG_API_ID=${TG_API_ID:-0}
-      - TG_API_HASH=${TG_API_HASH:-}
-      - TG_SESSION_NAME=${TG_SESSION_NAME:-forwarder_session}
-      - FEISHU_APP_ID=${FEISHU_APP_ID:-}
-      - FEISHU_APP_SECRET=${FEISHU_APP_SECRET:-}
-      - MEDIA_CACHE_DIR=/app/media_cache
+    - DEBUG=false
+    - DB_URL=sqlite+aiosqlite:////data/tg_feishu.db
+    - REDIS_URL=redis://redis:6379/0
+    - PROXY_URL=http://proxy-relay:1080
+    - TG_API_ID=${TG_API_ID:-0}
+    - TG_API_HASH=${TG_API_HASH:-}
+    - TG_SESSION_NAME=${TG_SESSION_NAME:-forwarder_session}
+    - FEISHU_APP_ID=${FEISHU_APP_ID:-}
+    - FEISHU_APP_SECRET=${FEISHU_APP_SECRET:-}
+    - MEDIA_CACHE_DIR=/app/media_cache
     volumes:
-      - ./data:/data
-      - ./media_cache:/app/media_cache
+    - ./data:/data
+    - ./media_cache:/app/media_cache
     depends_on:
-      - redis
-
-  # ---- Celery Worker (异步媒体下载/上传) ----
+    - redis
+    - proxy-relay
+    image: tg-feishu-forwarder-backend:latest
   worker:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        http_proxy: http://proxy-relay:1080
+        https_proxy: http://proxy-relay:1080
+        no_proxy: localhost,127.0.0.1,redis,proxy-relay
+        GOPROXY: https://goproxy.cn,direct
+        GOTOOLCHAIN: auto
     command: celery -A app.core.celery_app worker --loglevel=info --concurrency=2
     restart: always
     environment:
-      - DEBUG=false
-      - DB_URL=sqlite+aiosqlite:////data/tg_feishu.db
-      - REDIS_URL=redis://redis:6379/0
-      - PROXY_URL=${PROXY_URL:-}
-      - TG_API_ID=${TG_API_ID:-0}
-      - TG_API_HASH=${TG_API_HASH:-}
-      - TG_SESSION_NAME=${TG_SESSION_NAME:-forwarder_session}
-      - FEISHU_APP_ID=${FEISHU_APP_ID:-}
-      - FEISHU_APP_SECRET=${FEISHU_APP_SECRET:-}
-      - MEDIA_CACHE_DIR=/app/media_cache
+    - DEBUG=false
+    - DB_URL=sqlite+aiosqlite:////data/tg_feishu.db
+    - REDIS_URL=redis://redis:6379/0
+    - PROXY_URL=http://proxy-relay:1080
+    - TG_API_ID=${TG_API_ID:-0}
+    - TG_API_HASH=${TG_API_HASH:-}
+    - TG_SESSION_NAME=${TG_SESSION_NAME:-forwarder_session}
+    - FEISHU_APP_ID=${FEISHU_APP_ID:-}
+    - FEISHU_APP_SECRET=${FEISHU_APP_SECRET:-}
+    - MEDIA_CACHE_DIR=/app/media_cache
     volumes:
-      - ./data:/data
-      - ./media_cache:/app/media_cache
+    - ./data:/data
+    - ./media_cache:/app/media_cache
     depends_on:
-      - redis
-      - backend
-
-  # ---- 前端管理后台 (Vue 3 + Nginx) ----
+    - redis
+    - backend
+    - proxy-relay
+    image: tg-feishu-forwarder-worker:latest
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile.local
+      args:
+        NPM_REGISTRY: https://registry.npmmirror.com
+        http_proxy: http://proxy-relay:1080
+        https_proxy: http://proxy-relay:1080
+        no_proxy: localhost,127.0.0.1,backend
     restart: always
     ports:
-      - "8090:80"
+    - 8090:80
     depends_on:
-      - backend
-
-  # ---- Redis 消息队列 ----
+    - backend
+    image: tg-feishu-forwarder-frontend:latest
   redis:
     image: redis:7-alpine
     container_name: tg-feishu-redis
     restart: always
     volumes:
-      - redis_data:/data
-
+    - redis_data:/data
+  proxy-relay:
+    image: alpine/socat:latest
+    container_name: tg-feishu-proxy-relay
+    restart: always
+    extra_hosts:
+    - host.docker.internal:host-gateway
+    command: TCP-LISTEN:1080,fork,reuseaddr TCP:host.docker.internal:7890
 volumes:
-  redis_data:
+  redis_data: null
